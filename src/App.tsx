@@ -4,7 +4,7 @@ import { RemoteDeskView } from './components/RemoteDeskView';
 import { HostConsoleView } from './components/HostConsoleView';
 import { SourceExportView } from './components/SourceExportView';
 
-const CAT_AVATAR_URL = '/assets/aistudio/bg_next_bd7f446c.jpg';
+const CAT_AVATAR_URL = `${import.meta.env.BASE_URL}assets/aistudio/bg_next_bd7f446c.jpg`;
 
 const INITIAL_HOST_CONFIG: HostConfig = {
   hostName: 'MirroringASD-Host',

@@ -34,7 +34,7 @@ interface HostConsoleViewProps {
   onOpenExport: () => void;
 }
 
-const CAT_AVATAR_URL = '/assets/aistudio/bg_next_bd7f446c.jpg';
+const CAT_AVATAR_URL = `${import.meta.env.BASE_URL}assets/aistudio/bg_next_bd7f446c.jpg`;
 
 export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   hostConfig,
