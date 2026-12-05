@@ -1,0 +1,210 @@
+import os
+import sys
+import time
+import shutil
+import subprocess
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+# PyInstaller fix
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, 'w')
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, 'w')
+
+APP_NAME     = "MONITORING by aizztea"
+DEFAULT_DIR  = os.path.join(os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"), "Programs", APP_NAME)
+EXE_NAME     = "MONITORING by aizztea.exe"
+ICON_NAME    = "icon.ico"
+
+# Cek mode auto-update: Setup_MONITORING_by_aizztea.exe --auto-update "<target_dir>"
+AUTO_UPDATE = "--auto-update" in sys.argv
+TARGET_DIR  = DEFAULT_DIR
+if AUTO_UPDATE:
+    idx = sys.argv.index("--auto-update")
+    if idx + 1 < len(sys.argv) and sys.argv[idx + 1].strip():
+        TARGET_DIR = sys.argv[idx + 1].strip()
+
+
+def get_bundle_dir():
+    """Lokasi folder app yang di-embed oleh PyInstaller."""
+    if getattr(sys, 'frozen', False):
+        return os.path.join(sys._MEIPASS, "app_bundle")
+    return os.path.join(os.path.dirname(__file__), "..", "dist", APP_NAME)
+
+
+def create_shortcut(target, shortcut_path, icon=None, working_dir=None):
+    try:
+        ps = (
+            f'$ws = New-Object -ComObject WScript.Shell; '
+            f'$s = $ws.CreateShortcut("{shortcut_path}"); '
+            f'$s.TargetPath = "{target}"; '
+        )
+        if working_dir:
+            ps += f'$s.WorkingDirectory = "{working_dir}"; '
+        if icon:
+            ps += f'$s.IconLocation = "{icon}"; '
+        ps += '$s.Save()'
+        subprocess.run(
+            ["powershell", "-Command", ps],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+        )
+        return True
+    except Exception:
+        return False
+
+
+class InstallerApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title(f"Update {APP_NAME}" if AUTO_UPDATE else f"Setup {APP_NAME}")
+        self.root.geometry("480x340")
+        self.root.resizable(False, False)
+        self.root.configure(bg="#0f172a")
+
+        try:
+            icon_path = os.path.join(get_bundle_dir(), ICON_NAME)
+            if os.path.exists(icon_path):
+                self.root.iconbitmap(icon_path)
+        except Exception:
+            pass
+
+        title_text = f"🔄  Memperbarui {APP_NAME}" if AUTO_UPDATE else f"🖥  Instalasi {APP_NAME}"
+        tk.Label(
+            root, text=title_text,
+            font=("Segoe UI", 14, "bold"), fg="#38bdf8", bg="#0f172a"
+        ).pack(pady=(24, 4))
+
+        tk.Label(
+            root, text="Remote Desktop dari iPhone & Android",
+            font=("Segoe UI", 10), fg="#94a3b8", bg="#0f172a"
+        ).pack()
+
+        frame = tk.Frame(root, bg="#1e293b", padx=12, pady=10)
+        frame.pack(fill="x", padx=24, pady=(18, 0))
+        tk.Label(frame, text="📁 Folder instalasi:", font=("Segoe UI", 9),
+                 fg="#94a3b8", bg="#1e293b", anchor="w").pack(fill="x")
+        tk.Label(frame, text=TARGET_DIR, font=("Segoe UI", 9, "bold"),
+                 fg="#e2e8f0", bg="#1e293b", anchor="w", wraplength=420).pack(fill="x")
+
+        self.status_lbl = tk.Label(
+            root, text="Memulai pembaruan..." if AUTO_UPDATE else "Siap menginstall.",
+            font=("Segoe UI", 9), fg="#94a3b8", bg="#0f172a"
+        )
+        self.status_lbl.pack(pady=(14, 4))
+
+        self.progress = ttk.Progressbar(root, length=420, mode="determinate")
+        self.progress.pack(padx=24)
+
+        self.btn = tk.Button(
+            root, text="✅  Install Sekarang",
+            font=("Segoe UI", 11, "bold"),
+            bg="#2563eb", fg="#fff", activebackground="#1d4ed8",
+            relief="flat", cursor="hand2",
+            command=self.start_install
+        )
+        self.btn.pack(pady=18, ipadx=20, ipady=8)
+
+        tk.Label(
+            root, text="Tidak memerlukan Python atau software tambahan.",
+            font=("Segoe UI", 8), fg="#475569", bg="#0f172a"
+        ).pack()
+
+        if AUTO_UPDATE:
+            self.root.after(200, self.start_install)
+
+    def start_install(self):
+        self.btn.config(state="disabled", text="Memperbarui..." if AUTO_UPDATE else "Menginstall...")
+        threading.Thread(target=self.do_install, daemon=True).start()
+
+    def do_install(self):
+        try:
+            if AUTO_UPDATE:
+                self._set_status("Menutup aplikasi versi lama...")
+                time.sleep(1.5)
+                # Pastikan proses lama & cloudflared sudah berhenti agar file tidak terkunci
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", EXE_NAME],
+                    capture_output=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                )
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "cloudflared.exe"],
+                    capture_output=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                )
+                time.sleep(0.5)
+
+            src = get_bundle_dir()
+            dst = TARGET_DIR
+
+            all_files = []
+            for r, _, files in os.walk(src):
+                for f in files:
+                    all_files.append(os.path.join(r, f))
+            total = len(all_files)
+
+            self._set_status("Menyiapkan folder instalasi...")
+            os.makedirs(dst, exist_ok=True)
+
+            for i, src_file in enumerate(all_files):
+                rel = os.path.relpath(src_file, src)
+                dst_file = os.path.join(dst, rel)
+                os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+                pct = int((i + 1) / total * 90)
+                self._set_progress(pct)
+                self._set_status(f"Menyalin: {os.path.basename(src_file)}")
+
+            target = os.path.join(dst, EXE_NAME)
+            icon   = os.path.join(dst, ICON_NAME)
+
+            self._set_status("Membuat shortcut...")
+            desktop  = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
+            create_shortcut(target, os.path.join(desktop, f"{APP_NAME}.lnk"), icon=icon, working_dir=dst)
+
+            start_menu = os.path.join(
+                os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs"
+            )
+            create_shortcut(target, os.path.join(start_menu, f"{APP_NAME}.lnk"), icon=icon, working_dir=dst)
+
+            self._set_progress(100)
+            self._set_status("Selesai! ✅")
+            self.root.after(0, self._done)
+
+        except Exception as e:
+            self.root.after(0, lambda err=str(e): messagebox.showerror("Error", err))
+            self.root.after(0, lambda: self.btn.config(state="normal", text="✅  Install Sekarang"))
+
+    def _set_status(self, msg):
+        self.root.after(0, lambda m=msg: self.status_lbl.config(text=m))
+
+    def _set_progress(self, val):
+        self.root.after(0, lambda v=val: self.progress.config(value=v))
+
+    def _done(self):
+        if AUTO_UPDATE:
+            # Langsung jalankan versi baru dan tutup updater
+            new_exe = os.path.join(TARGET_DIR, EXE_NAME)
+            try:
+                subprocess.Popen([new_exe], cwd=TARGET_DIR)
+            except Exception:
+                pass
+            self.root.destroy()
+            return
+
+        messagebox.showinfo(
+            "Instalasi Selesai",
+            f"{APP_NAME} berhasil diinstall!\n\n"
+            "Shortcut sudah dibuat di Desktop & Start Menu.\n\n"
+            "Klik OK untuk menutup installer."
+        )
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    InstallerApp(root)
+    root.mainloop()
