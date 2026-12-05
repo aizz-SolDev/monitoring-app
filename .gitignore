@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.local
+github_token*.txt
+*.log
+tunnel.json
+__pycache__/
+*.pyc
+build/
