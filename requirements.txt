@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+mss
+pillow
+pyautogui
+pynput
+sounddevice
+numpy
+qrcode
+requests
