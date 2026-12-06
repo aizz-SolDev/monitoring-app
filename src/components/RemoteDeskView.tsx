@@ -75,6 +75,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   const audioWsRef = useRef<WebSocket | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const isDecodingRef = useRef<boolean>(false);
+  const sessionTokenRef = useRef<string>('');
 
   // Auth inputs
   const [pinInput, setPinInput] = useState<string>(hostConfig.pin);
@@ -273,40 +274,42 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
       const baseWs = `${wsProto}//${parsed.host}`;
 
-      const sWs = new WebSocket(`${baseWs}/ws/stream`);
-      sWs.binaryType = 'blob';
-      streamWsRef.current = sWs;
+      const openStreamSocket = (token: string) => {
+        const sWs = new WebSocket(`${baseWs}/ws/stream?token=${encodeURIComponent(token)}`);
+        sWs.binaryType = 'blob';
+        streamWsRef.current = sWs;
 
-      let frameCounter = 0;
-      let lastFpsTs = performance.now();
+        let frameCounter = 0;
+        let lastFpsTs = performance.now();
 
-      sWs.onmessage = async (event) => {
-        if (!(event.data instanceof Blob) || isDecodingRef.current) return;
-        isDecodingRef.current = true;
-        try {
-          const bmp = await createImageBitmap(event.data);
-          const canvas = canvasRef.current;
-          if (canvas) {
-            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-              canvas.width = bmp.width;
-              canvas.height = bmp.height;
+        sWs.onmessage = async (event) => {
+          if (!(event.data instanceof Blob) || isDecodingRef.current) return;
+          isDecodingRef.current = true;
+          try {
+            const bmp = await createImageBitmap(event.data);
+            const canvas = canvasRef.current;
+            if (canvas) {
+              if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+              }
+              const ctx = canvas.getContext('2d', { alpha: false });
+              ctx?.drawImage(bmp, 0, 0);
             }
-            const ctx = canvas.getContext('2d', { alpha: false });
-            ctx?.drawImage(bmp, 0, 0);
+            bmp.close();
+            frameCounter += 1;
+            const now = performance.now();
+            if (now - lastFpsTs >= 1000) {
+              setMeasuredFps(frameCounter);
+              frameCounter = 0;
+              lastFpsTs = now;
+            }
+          } catch {
+            // ignore corrupted partial frame
+          } finally {
+            isDecodingRef.current = false;
           }
-          bmp.close();
-          frameCounter += 1;
-          const now = performance.now();
-          if (now - lastFpsTs >= 1000) {
-            setMeasuredFps(frameCounter);
-            frameCounter = 0;
-            lastFpsTs = now;
-          }
-        } catch {
-          // ignore corrupted partial frame
-        } finally {
-          isDecodingRef.current = false;
-        }
+        };
       };
 
       const cWs = new WebSocket(`${baseWs}/ws/control`);
@@ -329,11 +332,17 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         try {
           const data = JSON.parse(event.data);
           if (data.status === 'auth_ok') {
+            sessionTokenRef.current = data.token || '';
             setConnectionState('connected');
             setAuthError('');
             cWs.send(JSON.stringify({ type: 'set_device', device: navigator.platform || 'Web Console' }));
+            openStreamSocket(sessionTokenRef.current);
           } else if (data.status === 'auth_fail') {
             setAuthError('PIN ditolak oleh host.');
+            setConnectionState('locked');
+            cleanupSockets();
+          } else if (data.status === 'auth_locked') {
+            setAuthError(data.message || 'Terlalu banyak percobaan PIN. Coba lagi nanti.');
             setConnectionState('locked');
             cleanupSockets();
           } else if (data.type === 'pong' && data.ts) {
@@ -350,8 +359,13 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
         setConnectionState('locked');
       };
 
-      cWs.onclose = () => {
+      cWs.onclose = (ev) => {
         window.clearTimeout(failTimeout);
+        if (ev.code === 4001) {
+          setAuthError('Sesi diputus oleh host.');
+          setConnectionState('locked');
+          cleanupSockets();
+        }
       };
     },
     [cleanupSockets, setConnectionState]
@@ -848,7 +862,7 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       audioCtxRef.current = ctx;
       let nextSchedule = ctx.currentTime + 0.08;
 
-      const ws = new WebSocket(`${wsProto}//${parsed.host}/ws/audio`);
+      const ws = new WebSocket(`${wsProto}//${parsed.host}/ws/audio?token=${encodeURIComponent(sessionTokenRef.current)}`);
       ws.binaryType = 'arraybuffer';
       audioWsRef.current = ws;
       setAudioStatus('Connecting audio...');
