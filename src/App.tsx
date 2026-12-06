@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppView, ConnectedDevice, ConnectionMode, ConnectionState, HostConfig, StreamSettings } from './types';
 import { RemoteDeskView } from './components/RemoteDeskView';
 import { HostConsoleView } from './components/HostConsoleView';
 import { SourceExportView } from './components/SourceExportView';
 
-const CAT_AVATAR_URL = '/assets/aistudio/bg_next_bd7f446c.jpg';
+const CAT_AVATAR_URL = '/bg_next.jpg';
+
+const isLocalHostOrigin = () => {
+  const h = window.location.hostname;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('remote') === '1') return false;
+  if (params.get('host') === '1') return true;
+  return h === '127.0.0.1' || h === 'localhost';
+};
 
 const INITIAL_HOST_CONFIG: HostConfig = {
   hostName: 'MirroringASD-Host',
-  localIp: '192.168.0.102',
-  port: 8765,
-  tunnelUrl: 'https://lows-details-moment-investing.trycloudflare.com',
+  localIp: window.location.hostname || '127.0.0.1',
+  port: Number(window.location.port) || 8765,
+  tunnelUrl: '',
   pin: '1234',
-  version: '0.0.29',
-  buildDate: '05 Dec 2026',
+  version: '0.0.30',
+  buildDate: '06 Dec 2026',
   activeLinkType: 'tunnel',
 };
 
@@ -37,27 +45,97 @@ const SAMPLE_TEST_DEVICES = [
 ];
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('host');
+  const isHost = isLocalHostOrigin();
+  const [activeView, setActiveView] = useState<AppView>(isHost ? 'host' : 'remote');
   const [hostConfig, setHostConfig] = useState<HostConfig>(INITIAL_HOST_CONFIG);
   const [streamSettings, setStreamSettings] = useState<StreamSettings>(INITIAL_STREAM_SETTINGS);
   const [devices, setDevices] = useState<ConnectedDevice[]>(INITIAL_DEVICES);
 
-  // Remote session state
-  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('preview');
-  const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
-  const [liveHostUrl, setLiveHostUrl] = useState<string>(INITIAL_HOST_CONFIG.tunnelUrl);
+  // Remote session state (always live when served from FastAPI)
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('live');
+  const [connectionState, setConnectionState] = useState<ConnectionState>('locked');
+  const [liveHostUrl, setLiveHostUrl] = useState<string>(window.location.origin);
   const [avatarErr, setAvatarErr] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    const syncHostInfo = async () => {
+      try {
+        const res = await fetch('/api/host-info');
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        setHostConfig((prev) => ({
+          ...prev,
+          hostName: data.hostName || prev.hostName,
+          localIp: data.localIp || prev.localIp,
+          port: data.port || prev.port,
+          tunnelUrl: data.tunnelUrl || prev.tunnelUrl,
+          pin: data.pin || prev.pin,
+          version: data.version || prev.version,
+          buildDate: data.buildDate || prev.buildDate,
+          activeLinkType: data.tunnelUrl ? prev.activeLinkType : 'lan',
+        }));
+        if (data.settings) {
+          setStreamSettings((prev) => ({
+            ...prev,
+            preset: data.settings.preset || prev.preset,
+            scale: data.settings.scale ?? prev.scale,
+            fps: data.settings.fps ?? prev.fps,
+            quality: data.settings.quality ?? prev.quality,
+          }));
+        }
+        if (Array.isArray(data.clients)) {
+          setDevices(
+            data.clients.map((c: any) => ({
+              id: c.ip,
+              device: c.device || 'Unknown Device',
+              ip: c.ip,
+              route: c.route || 'WiFi LAN',
+              ssid: c.ssid || 'WiFi',
+              connectedAt: 'Live',
+              latencyMs: 12,
+              active: true,
+            }))
+          );
+        }
+      } catch {
+        // ignore if offline
+      }
+    };
+    syncHostInfo();
+    const timer = window.setInterval(syncHostInfo, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const handleUpdateHostConfig = (partial: Partial<HostConfig>) => {
     setHostConfig((prev) => ({ ...prev, ...partial }));
+    if (partial.pin) {
+      fetch('/api/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: partial.pin }),
+      }).catch(() => {});
+    }
   };
 
   const handleUpdateSettings = (partial: Partial<StreamSettings>) => {
-    setStreamSettings((prev) => ({ ...prev, ...partial }));
+    setStreamSettings((prev) => {
+      const next = { ...prev, ...partial };
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scale: next.scale, fps: next.fps, quality: next.quality }),
+      }).catch(() => {});
+      return next;
+    });
   };
 
   const handleDisconnectDevice = (id: string) => {
     setDevices((prev) => prev.filter((d) => d.id !== id));
+    fetch(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const handleSimulateJoin = () => {
