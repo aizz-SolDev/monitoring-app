@@ -24,7 +24,7 @@ const INITIAL_HOST_CONFIG: HostConfig = {
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '1234',
-  version: '0.0.32',
+  version: '0.0.33',
   buildDate: '06 Dec 2026',
   activeLinkType: 'tunnel',
 };
