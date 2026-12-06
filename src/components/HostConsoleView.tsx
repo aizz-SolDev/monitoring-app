@@ -24,6 +24,7 @@ import {
 
 interface HostConsoleViewProps {
   hostConfig: HostConfig;
+  hostToken: string;
   onUpdateHostConfig: (partial: Partial<HostConfig>) => void;
   streamSettings: StreamSettings;
   onUpdateSettings: (partial: Partial<StreamSettings>) => void;
@@ -38,6 +39,7 @@ const CAT_AVATAR_URL = '/bg_next.jpg';
 
 export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   hostConfig,
+  hostToken,
   onUpdateHostConfig,
   streamSettings,
   onUpdateSettings,
@@ -96,7 +98,9 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   const handleCheckUpdate = async () => {
     setUpdateStatus('checking');
     try {
-      const res = await fetch('/api/check-update');
+      const res = await fetch('/api/check-update', {
+        headers: { 'X-Host-Token': hostToken },
+      });
       const data = await res.json();
       if (data.hasUpdate) {
         setRemoteVer(data.remoteVersion || '');
@@ -112,7 +116,10 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   const handleInstallUpdate = async () => {
     setUpdateStatus('updating');
     try {
-      await fetch('/api/trigger-update', { method: 'POST' });
+      await fetch('/api/trigger-update', {
+        method: 'POST',
+        headers: { 'X-Host-Token': hostToken },
+      });
     } catch {
       setUpdateStatus('available');
     }
