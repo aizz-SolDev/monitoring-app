@@ -34,7 +34,7 @@ interface HostConsoleViewProps {
   onOpenExport: () => void;
 }
 
-const CAT_AVATAR_URL = '/assets/aistudio/bg_next_bd7f446c.jpg';
+const CAT_AVATAR_URL = '/bg_next.jpg';
 
 export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   hostConfig,
@@ -52,7 +52,8 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   const [showPin, setShowPin] = useState<boolean>(false);
   const [pinDraft, setPinDraft] = useState<string>(hostConfig.pin);
   const [deviceQuery, setDeviceQuery] = useState<string>('');
-  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest'>('idle');
+  const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'updating'>('idle');
+  const [remoteVer, setRemoteVer] = useState<string>('');
   const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
 
   const lanUrl = `http://${hostConfig.localIp}:${hostConfig.port}`;
@@ -92,11 +93,29 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
     }
   };
 
-  const handleCheckUpdate = () => {
+  const handleCheckUpdate = async () => {
     setUpdateStatus('checking');
-    window.setTimeout(() => {
+    try {
+      const res = await fetch('/api/check-update');
+      const data = await res.json();
+      if (data.hasUpdate) {
+        setRemoteVer(data.remoteVersion || '');
+        setUpdateStatus('available');
+      } else {
+        setUpdateStatus('latest');
+      }
+    } catch {
       setUpdateStatus('latest');
-    }, 900);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdateStatus('updating');
+    try {
+      await fetch('/api/trigger-update', { method: 'POST' });
+    } catch {
+      setUpdateStatus('available');
+    }
   };
 
   const filteredDevices = devices.filter(
@@ -598,6 +617,12 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
               <div className="text-xs text-[#8B949E]">
                 {updateStatus === 'idle' && 'Siap memeriksa versi terbaru dari GitHub.'}
                 {updateStatus === 'checking' && 'Memeriksa VERSION.txt...'}
+                {updateStatus === 'updating' && 'Mengunduh & memasang pembaruan otomatis...'}
+                {updateStatus === 'available' && (
+                  <span className="inline-flex items-center gap-1.5 text-[#38BDF8]">
+                    Versi baru tersedia (v{remoteVer})!
+                  </span>
+                )}
                 {updateStatus === 'latest' && (
                   <span className="inline-flex items-center gap-1.5 text-[#22C55E]">
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -605,15 +630,26 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={handleCheckUpdate}
-                disabled={updateStatus === 'checking'}
-                className="h-9 px-3.5 rounded-lg bg-[#181B20] border border-white/[0.09] text-xs font-medium text-[#E5E7EB] hover:bg-[#20242D] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
-                Check Update
-              </button>
+              {updateStatus === 'available' ? (
+                <button
+                  type="button"
+                  onClick={handleInstallUpdate}
+                  className="h-9 px-3.5 rounded-lg bg-[#2F81F7] text-xs font-medium text-white hover:bg-[#1F6FEB] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Install Update v{remoteVer}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCheckUpdate}
+                  disabled={updateStatus === 'checking' || updateStatus === 'updating'}
+                  className="h-9 px-3.5 rounded-lg bg-[#181B20] border border-white/[0.09] text-xs font-medium text-[#E5E7EB] hover:bg-[#20242D] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' || updateStatus === 'updating' ? 'animate-spin' : ''}`} />
+                  Check Update
+                </button>
+              )}
             </div>
           </section>
         </div>
