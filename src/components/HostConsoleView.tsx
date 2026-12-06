@@ -7,17 +7,16 @@ import {
   Globe,
   Eye,
   EyeOff,
-  Trash2,
   RefreshCw,
-  ArrowUpRight,
-  Plus,
-  Search,
   CheckCircle2,
+  Laptop,
+  Smartphone,
+  Power,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   ConnectedDevice,
   HostConfig,
-  RESOLUTION_MAP,
   ResolutionPreset,
   StreamSettings,
 } from '../types';
@@ -30,12 +29,20 @@ interface HostConsoleViewProps {
   onUpdateSettings: (partial: Partial<StreamSettings>) => void;
   devices: ConnectedDevice[];
   onDisconnectDevice: (id: string) => void;
-  onSimulateJoin: () => void;
-  onOpenRemote: () => void;
-  onOpenExport: () => void;
 }
 
-const CAT_AVATAR_URL = '/bg_next.jpg';
+const QUALITY_OPTIONS: { id: ResolutionPreset; label: string; scale: number; hint: string }[] = [
+  { id: 'low', label: 'Hemat', scale: 0.35, hint: 'Irit kuota' },
+  { id: 'hd', label: 'Cepat', scale: 0.5, hint: 'Ringan & responsif' },
+  { id: 'sd', label: 'Standar', scale: 0.75, hint: 'Seimbang (disarankan)' },
+  { id: 'full', label: 'Tajam', scale: 1.0, hint: 'Resolusi penuh' },
+];
+
+const FPS_OPTIONS: { value: number; label: string }[] = [
+  { value: 15, label: '15 FPS' },
+  { value: 25, label: '25 FPS' },
+  { value: 30, label: '30 FPS' },
+];
 
 export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   hostConfig,
@@ -45,28 +52,29 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   onUpdateSettings,
   devices,
   onDisconnectDevice,
-  onSimulateJoin,
-  onOpenRemote,
-  onOpenExport,
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showPin, setShowPin] = useState<boolean>(false);
   const [pinDraft, setPinDraft] = useState<string>(hostConfig.pin);
-  const [deviceQuery, setDeviceQuery] = useState<string>('');
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'latest' | 'available' | 'updating'>('idle');
   const [remoteVer, setRemoteVer] = useState<string>('');
-  const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    setPinDraft(hostConfig.pin);
+  }, [hostConfig.pin]);
 
   const lanUrl = `http://${hostConfig.localIp}:${hostConfig.port}`;
-  const activeUrl = hostConfig.activeLinkType === 'tunnel' ? hostConfig.tunnelUrl : lanUrl;
+  const hasTunnel = Boolean(hostConfig.tunnelUrl);
+  const activeUrl =
+    hostConfig.activeLinkType === 'tunnel' && hasTunnel ? hostConfig.tunnelUrl : lanUrl;
 
   useEffect(() => {
     let mounted = true;
     QRCode.toDataURL(activeUrl, {
-      width: 200,
+      width: 196,
       margin: 1,
-      color: { dark: '#0B0C0E', light: '#FFFFFF' },
+      color: { dark: '#0F172A', light: '#FFFFFF' },
     })
       .then((url) => {
         if (mounted) setQrDataUrl(url);
@@ -80,6 +88,7 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
   }, [activeUrl]);
 
   const copyText = (key: string, value: string) => {
+    if (!value) return;
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(null), 1800);
@@ -125,539 +134,297 @@ export const HostConsoleView: React.FC<HostConsoleViewProps> = ({
     }
   };
 
-  const filteredDevices = devices.filter(
-    (d) =>
-      d.device.toLowerCase().includes(deviceQuery.toLowerCase()) ||
-      d.ip.includes(deviceQuery) ||
-      d.route.toLowerCase().includes(deviceQuery.toLowerCase())
-  );
-
-  const estimatedMbps = (
-    streamSettings.scale *
-    streamSettings.fps *
-    (streamSettings.quality / 100) *
-    (streamSettings.dirtyFrameSkip ? 0.095 : 0.16)
-  ).toFixed(2);
+  const currentQualityHint =
+    QUALITY_OPTIONS.find((q) => q.id === streamSettings.preset)?.hint || 'Seimbang (disarankan)';
 
   return (
-    <main className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
-      {/* Page Heading & Overview Metrics Strip */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-white/[0.08]">
+    <main className="max-w-[960px] mx-auto px-4 sm:px-6 py-7">
+      {/* Header Judul & Update */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
         <div>
-          <h1 className="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-[#F3F4F6] text-balance">
-            Host Control Center
+          <h1 className="text-xl font-semibold text-[#F3F4F6] tracking-tight">
+            Bagikan Layar Laptop Ini
           </h1>
-          <p className="text-sm text-[#8B949E] mt-1">
-            Kelola pairing QR & link untuk HP (iOS/Android) maupun Laptop-to-Laptop, kualitas stream, dan perangkat aktif.
+          <p className="text-sm text-[#9CA3AF] mt-0.5">
+            Scan QR atau buka link di HP maupun laptop lain untuk langsung kontrol.
           </p>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenExport}
-            className="h-10 px-4 rounded-xl bg-[#181B20] border border-white/[0.09] text-xs font-medium text-[#E5E7EB] hover:bg-[#20242D] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Download Upgraded Files
-          </button>
-          <button
-            type="button"
-            onClick={onOpenRemote}
-            className="h-10 px-4 rounded-xl bg-[#2F81F7] hover:bg-[#256FE0] text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Open Remote Desk
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {updateStatus === 'available' ? (
+            <button
+              type="button"
+              onClick={handleInstallUpdate}
+              className="h-9 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Update ke v{remoteVer}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCheckUpdate}
+              disabled={updateStatus === 'checking' || updateStatus === 'updating'}
+              className="h-9 px-3.5 rounded-lg bg-[#161A23] hover:bg-[#1E2330] border border-white/[0.1] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  updateStatus === 'checking' || updateStatus === 'updating' ? 'animate-spin' : ''
+                }`}
+              />
+              {updateStatus === 'checking'
+                ? 'Mengecek...'
+                : updateStatus === 'updating'
+                ? 'Memasang update...'
+                : updateStatus === 'latest'
+                ? `Sudah Terbaru (v${hostConfig.version})`
+                : `Cek Update (v${hostConfig.version})`}
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Flat Key Telemetry Strip (Zero nested cards, hairline dividers) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-white/[0.08]">
-        <div className="py-5 pr-4 lg:pr-6 border-b lg:border-b-0 border-r border-white/[0.07]">
-          <div className="text-xs text-[#8B949E]">Server Status</div>
-          <div className="mt-1.5 text-base font-semibold text-[#22C55E]">
-            Live · Dual-Link Active
-          </div>
-          <div className="text-xs font-mono text-[#6B7280] mt-0.5 tabular-nums">
-            Port {hostConfig.port} · FastAPI WS
-          </div>
-        </div>
-
-        <div className="py-5 pl-4 lg:px-6 border-b lg:border-b-0 lg:border-r border-white/[0.07]">
-          <div className="text-xs text-[#8B949E]">Active Sessions</div>
-          <div className="mt-1.5 text-base font-semibold font-mono text-[#F3F4F6] tabular-nums">
-            {devices.length} {devices.length === 1 ? 'device' : 'devices'}
-          </div>
-          <div className="text-xs text-[#6B7280] mt-0.5">
-            Auto-failover LAN ↔ Tunnel
-          </div>
-        </div>
-
-        <div className="py-5 pr-4 lg:px-6 border-r border-white/[0.07]">
-          <div className="text-xs text-[#8B949E]">Stream Profile</div>
-          <div className="mt-1.5 text-base font-semibold font-mono text-[#F3F4F6] tabular-nums">
-            {RESOLUTION_MAP[streamSettings.preset].percent} · {streamSettings.fps} FPS
-          </div>
-          <div className="text-xs font-mono text-[#6B7280] mt-0.5 tabular-nums">
-            Q{streamSettings.quality} · ~{estimatedMbps} Mbps
-          </div>
-        </div>
-
-        <div className="py-5 pl-4 lg:pl-6">
-          <div className="text-xs text-[#8B949E]">Power & Scaling</div>
-          <div className="mt-1.5 text-base font-semibold text-[#F3F4F6]">
-            {streamSettings.antiSleep ? 'Awake Locked' : 'System Default'}
-          </div>
-          <div className="text-xs text-[#6B7280] mt-0.5">
-            {streamSettings.dpiAware ? 'DPI v2 Anti-Crop On' : 'Standard Capture'}
-          </div>
-        </div>
-      </div>
-
-      {/* Main Two-Column Industrial Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8">
-        {/* Left 7 Columns: Pairing & Connected Devices */}
-        <div className="lg:col-span-7 space-y-8">
-          {/* Section 1: Quick Pairing & Dual-Link */}
-          <section className="bg-[#121418] border border-white/[0.08] rounded-2xl p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
-                  Quick Pairing & Access Routes
-                </h2>
-                <p className="text-xs text-[#8B949E] mt-0.5">
-                  Scan QR dari HP atau buka link di browser laptop lain tanpa install aplikasi.
-                </p>
-              </div>
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0B0C0E] border border-white/[0.07]">
-                <button
-                  type="button"
-                  onClick={() => onUpdateHostConfig({ activeLinkType: 'lan' })}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                    hostConfig.activeLinkType === 'lan'
-                      ? 'bg-[#20242D] text-[#F3F4F6]'
-                      : 'text-[#8B949E] hover:text-[#F3F4F6]'
-                  }`}
-                >
-                  <Wifi className="w-3.5 h-3.5" />
-                  WiFi LAN
-                </button>
+      {/* 2-Column Clean Utility Layout */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 mt-6">
+        {/* Kolom Kiri: Cara Sambung */}
+        <section className="md:col-span-6 bg-[#13161D] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between gap-5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h2 className="text-sm font-semibold text-[#F3F4F6]">Cara Sambung</h2>
+              <div className="inline-flex p-0.5 rounded-lg bg-[#0D0F14] border border-white/[0.07]">
                 <button
                   type="button"
                   onClick={() => onUpdateHostConfig({ activeLinkType: 'tunnel' })}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     hostConfig.activeLinkType === 'tunnel'
-                      ? 'bg-[#20242D] text-[#F3F4F6]'
-                      : 'text-[#8B949E] hover:text-[#F3F4F6]'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-[#9CA3AF] hover:text-white'
                   }`}
                 >
                   <Globe className="w-3.5 h-3.5" />
-                  Cloudflare Tunnel
+                  Internet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateHostConfig({ activeLinkType: 'lan' })}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    hostConfig.activeLinkType === 'lan'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  <Wifi className="w-3.5 h-3.5" />
+                  WiFi Lokal
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-6 items-start">
-              {/* Scannable QR Frame */}
-              <div className="p-3 bg-white rounded-xl shrink-0 mx-auto sm:mx-0">
+            {/* QR Code */}
+            <div className="bg-[#0D0F14] border border-white/[0.06] rounded-xl p-5 flex flex-col items-center text-center">
+              <div className="bg-white p-2.5 rounded-xl shadow-sm">
                 {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt="QR Code untuk koneksi remote"
-                    className="w-40 h-40 block"
-                  />
+                  <img src={qrDataUrl} alt="QR Akses" className="w-40 h-40 block" />
                 ) : (
-                  <div className="w-40 h-40 bg-neutral-200 flex items-center justify-center text-xs text-neutral-600">
-                    Generating QR
+                  <div className="w-40 h-40 flex items-center justify-center text-xs text-slate-500">
+                    Membuat QR...
                   </div>
                 )}
               </div>
-
-              {/* Endpoint & PIN Controls */}
-              <div className="flex-1 w-full min-w-0 space-y-4">
-                <div>
-                  <div className="text-xs text-[#8B949E] mb-1.5">
-                    {hostConfig.activeLinkType === 'tunnel'
-                      ? 'Public Tunnel Endpoint (Internet Luar)'
-                      : 'Local Network Endpoint (WiFi Kantor / Kos)'}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={activeUrl}
-                      className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#0B0C0E] border border-white/[0.09] font-mono text-xs text-[#79C0FF] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => copyText('active-url', activeUrl)}
-                      className="h-10 px-3.5 rounded-xl bg-[#1D2129] hover:bg-[#262B36] border border-white/[0.08] text-xs font-medium text-[#F3F4F6] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {copiedKey === 'active-url' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#22C55E]" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Access PIN Editor */}
-                <form onSubmit={handleSavePin}>
-                  <div className="text-xs text-[#8B949E] mb-1.5">Security PIN (Auto-login di HP)</div>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type={showPin ? 'text' : 'password'}
-                        inputMode="numeric"
-                        maxLength={8}
-                        value={pinDraft}
-                        onChange={(e) => setPinDraft(e.target.value)}
-                        className="w-full h-10 pl-3 pr-9 rounded-xl bg-[#0B0C0E] border border-white/[0.09] font-mono text-sm tracking-[0.2em] text-[#F3F4F6] focus:outline-none focus:border-[#2F81F7]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPin((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#F3F4F6] cursor-pointer"
-                        title={showPin ? 'Hide PIN' : 'Show PIN'}
-                      >
-                        {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      className="h-10 px-4 rounded-xl bg-[#1D2129] hover:bg-[#262B36] border border-white/[0.08] text-xs font-medium text-[#F3F4F6] whitespace-nowrap cursor-pointer"
-                    >
-                      {copiedKey === 'pin-saved' ? 'Saved' : 'Update PIN'}
-                    </button>
-                  </div>
-                </form>
-
-                {/* Quiet Route Summary */}
-                <div className="pt-3 border-t border-white/[0.07] space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#8B949E] whitespace-nowrap">LAN Route</span>
-                    <button
-                      type="button"
-                      onClick={() => copyText('lan', lanUrl)}
-                      className="font-mono text-[#D1D5DB] hover:text-white truncate cursor-pointer"
-                    >
-                      {copiedKey === 'lan' ? 'Copied LAN URL' : lanUrl}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="text-[#8B949E] whitespace-nowrap">Tunnel Route</span>
-                    <button
-                      type="button"
-                      onClick={() => copyText('tunnel', hostConfig.tunnelUrl)}
-                      className="font-mono text-[#D1D5DB] hover:text-white truncate cursor-pointer"
-                    >
-                      {copiedKey === 'tunnel' ? 'Copied Tunnel URL' : hostConfig.tunnelUrl}
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <p className="text-xs text-[#9CA3AF] mt-3">
+                {hostConfig.activeLinkType === 'tunnel'
+                  ? 'Bisa diakses dari mana saja pakai internet'
+                  : 'Khusus HP / laptop di jaringan WiFi yang sama'}
+              </p>
             </div>
-          </section>
 
-          {/* Section 2: Connected Devices Table */}
-          <section className="bg-[#121418] border border-white/[0.08] rounded-2xl p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
-                  Connected Devices
-                </h2>
-                <p className="text-xs text-[#8B949E] mt-0.5">
-                  Sesi WebSocket aktif dengan pemutusan server-side langsung.
-                </p>
+            {/* Link Aktif + Tombol Salin */}
+            <div className="mt-4">
+              <div className="text-xs text-[#9CA3AF] mb-1.5">
+                {hostConfig.activeLinkType === 'tunnel' ? 'Link Internet' : 'Link WiFi Lokal'}
               </div>
               <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={deviceQuery}
-                    onChange={(e) => setDeviceQuery(e.target.value)}
-                    placeholder="Filter IP / device"
-                    className="h-9 w-40 sm:w-48 pl-8 pr-3 rounded-lg bg-[#0B0C0E] border border-white/[0.08] text-xs text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none focus:border-[#2F81F7]"
-                  />
+                <div className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-[#0D0F14] border border-white/[0.08] flex items-center">
+                  <span className="text-xs font-mono text-[#93C5FD] truncate">
+                    {hostConfig.activeLinkType === 'tunnel' && !hasTunnel
+                      ? 'Menyiapkan link internet...'
+                      : activeUrl}
+                  </span>
                 </div>
                 <button
                   type="button"
-                  onClick={onSimulateJoin}
-                  className="h-9 px-3 rounded-lg bg-[#181B20] border border-white/[0.09] text-xs font-medium text-[#D1D5DB] hover:text-white inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                  title="Simulate a device connecting"
+                  disabled={hostConfig.activeLinkType === 'tunnel' && !hasTunnel}
+                  onClick={() => copyText('link', activeUrl)}
+                  className="h-10 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Test Client
+                  {copiedKey === 'link' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Tersalin
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Salin Link
+                    </>
+                  )}
                 </button>
               </div>
             </div>
+          </div>
 
-            {filteredDevices.length === 0 ? (
-              <div className="py-10 text-center border-t border-white/[0.07]">
-                <p className="text-sm text-[#9CA3AF]">Belum ada perangkat terhubung.</p>
-                <p className="text-xs text-[#6B7280] mt-1">
-                  Scan QR code di atas atau klik &ldquo;Test Client&rdquo; untuk simulasi sesi.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto -mx-6 px-6">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-y border-white/[0.07] text-[11px] font-medium text-[#6B7280]">
-                      <th className="py-2.5 pr-4">Device</th>
-                      <th className="py-2.5 px-3">IP Address</th>
-                      <th className="py-2.5 px-3">Route</th>
-                      <th className="py-2.5 px-3 text-right">RTT</th>
-                      <th className="py-2.5 pl-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.06] text-xs">
-                    {filteredDevices.map((dev) => (
-                      <tr key={dev.id} className="hover:bg-white/[0.02] transition-colors">
-                        <td className="py-3 pr-4">
-                          <div className="font-medium text-[#F3F4F6] whitespace-nowrap">{dev.device}</div>
-                          <div className="text-[11px] text-[#6B7280] whitespace-nowrap">
-                            {dev.ssid} · since {dev.connectedAt}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 font-mono text-[#D1D5DB] tabular-nums whitespace-nowrap">
-                          {dev.ip}
-                        </td>
-                        <td className="py-3 px-3 text-[#9CA3AF] whitespace-nowrap">{dev.route}</td>
-                        <td className="py-3 px-3 text-right font-mono text-[#22C55E] tabular-nums whitespace-nowrap">
-                          {dev.latencyMs} ms
-                        </td>
-                        <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onDisconnectDevice(dev.id)}
-                            className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/15 inline-flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Kick
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Right 5 Columns: Stream Pipeline & Host Maintenance */}
-        <div className="lg:col-span-5 space-y-8">
-          {/* Section 3: Stream Pipeline Controls */}
-          <section className="bg-[#121418] border border-white/[0.08] rounded-2xl p-6 space-y-6">
-            <div>
-              <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
-                Stream Pipeline Optimization
-              </h2>
-              <p className="text-xs text-[#8B949E] mt-0.5">
-                Perubahan langsung disinkronkan ke viewport Remote Desk.
-              </p>
-            </div>
-
-            {/* Resolution Scale */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-[#9CA3AF]">Resolution Scale</span>
-                <span className="font-mono text-[#F3F4F6] tabular-nums">
-                  {RESOLUTION_MAP[streamSettings.preset].label} ({RESOLUTION_MAP[streamSettings.preset].percent})
+          {/* PIN Masuk */}
+          <form onSubmit={handleSavePin} className="pt-4 border-t border-white/[0.07]">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs text-[#9CA3AF]">PIN Masuk (minimal 4 angka)</label>
+              {copiedKey === 'pin-saved' && (
+                <span className="text-xs text-[#4ADE80] inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  PIN disimpan
                 </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5 p-1 bg-[#0B0C0E] border border-white/[0.07] rounded-xl">
-                {(['low', 'hd', 'sd', 'full'] as ResolutionPreset[]).map((preset) => {
-                  const active = streamSettings.preset === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({ preset, scale: RESOLUTION_MAP[preset].scale })
-                      }
-                      className={`h-9 rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#2F81F7] text-white'
-                          : 'text-[#8B949E] hover:text-[#F3F4F6]'
-                      }`}
-                    >
-                      {RESOLUTION_MAP[preset].percent}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-[#6B7280] mt-1.5">
-                {RESOLUTION_MAP[streamSettings.preset].desc}
-              </p>
-            </div>
-
-            {/* Target FPS */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-[#9CA3AF]">Target Frame Rate</span>
-                <span className="font-mono text-[#F3F4F6] tabular-nums">{streamSettings.fps} FPS</span>
-              </div>
-              <input
-                type="range"
-                min={15}
-                max={60}
-                step={5}
-                value={streamSettings.fps}
-                onChange={(e) => onUpdateSettings({ fps: Number(e.target.value) })}
-                className="w-full studio-slider"
-              />
-              <div className="flex justify-between text-[11px] font-mono text-[#6B7280] mt-1 tabular-nums">
-                <span>15 fps</span>
-                <span>30 fps</span>
-                <span>60 fps</span>
-              </div>
-            </div>
-
-            {/* JPEG Quality */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-[#9CA3AF]">JPEG Compression Quality</span>
-                <span className="font-mono text-[#F3F4F6] tabular-nums">{streamSettings.quality}%</span>
-              </div>
-              <input
-                type="range"
-                min={30}
-                max={90}
-                step={5}
-                value={streamSettings.quality}
-                onChange={(e) => onUpdateSettings({ quality: Number(e.target.value) })}
-                className="w-full studio-slider"
-              />
-              <div className="flex justify-between text-[11px] font-mono text-[#6B7280] mt-1 tabular-nums">
-                <span>30% (Fast)</span>
-                <span>62% (Optimal)</span>
-                <span>90% (Crisp)</span>
-              </div>
-            </div>
-
-            {/* Feature Toggles */}
-            <div className="pt-4 border-t border-white/[0.07] space-y-4">
-              {[
-                {
-                  key: 'dirtyFrameSkip' as const,
-                  title: 'Dirty-Frame Skip (Adler32)',
-                  desc: 'Tahan transmisi saat layar diam untuk hemat bandwidth hingga 70%.',
-                  value: streamSettings.dirtyFrameSkip,
-                },
-                {
-                  key: 'dpiAware' as const,
-                  title: 'Per-Monitor DPI v2 Anti-Crop',
-                  desc: 'Mencegah layar terpotong pada display scaling Windows 125%–150%.',
-                  value: streamSettings.dpiAware,
-                },
-                {
-                  key: 'antiSleep' as const,
-                  title: 'Prevent Laptop Sleep',
-                  desc: 'Menjaga layar dan sistem tetap aktif selama sesi monitoring berjalan.',
-                  value: streamSettings.antiSleep,
-                },
-              ].map((item) => (
-                <div key={item.key} className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-medium text-[#F3F4F6]">{item.title}</div>
-                    <div className="text-[11px] text-[#6B7280] mt-0.5 leading-relaxed">{item.desc}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={item.value}
-                    onClick={() => onUpdateSettings({ [item.key]: !item.value })}
-                    className={`w-10 h-5.5 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
-                      item.value ? 'bg-[#2F81F7]' : 'bg-white/[0.14]'
-                    }`}
-                  >
-                    <div
-                      className={`w-4.5 h-4.5 rounded-full bg-white transition-transform ${
-                        item.value ? 'translate-x-4.5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Section 4: Host Identity & Release Version */}
-          <section className="bg-[#121418] border border-white/[0.08] rounded-2xl p-6">
-            <div className="flex items-center gap-4 pb-5 border-b border-white/[0.07]">
-              <div className="w-14 h-14 rounded-xl overflow-hidden border border-white/[0.1] bg-[#181B20] shrink-0 flex items-center justify-center">
-                {!avatarFailed ? (
-                  <img
-                    src={CAT_AVATAR_URL}
-                    alt="aizztea host mascot"
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="font-display font-bold text-sm text-[#9CA3AF]">AZ</span>
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="font-display text-base font-semibold text-[#F3F4F6] truncate">
-                  MirroringASD
-                </div>
-                <div className="text-xs font-mono text-[#8B949E] mt-0.5 tabular-nums">
-                  v{hostConfig.version} · {hostConfig.buildDate}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-0.5 truncate">
-                  aizz-SolDev/monitoring-app
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 flex items-center justify-between gap-3">
-              <div className="text-xs text-[#8B949E]">
-                {updateStatus === 'idle' && 'Siap memeriksa versi terbaru dari GitHub.'}
-                {updateStatus === 'checking' && 'Memeriksa VERSION.txt...'}
-                {updateStatus === 'updating' && 'Mengunduh & memasang pembaruan otomatis...'}
-                {updateStatus === 'available' && (
-                  <span className="inline-flex items-center gap-1.5 text-[#38BDF8]">
-                    Versi baru tersedia (v{remoteVer})!
-                  </span>
-                )}
-                {updateStatus === 'latest' && (
-                  <span className="inline-flex items-center gap-1.5 text-[#22C55E]">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Versi terbaru terpasang (v{hostConfig.version})
-                  </span>
-                )}
-              </div>
-              {updateStatus === 'available' ? (
-                <button
-                  type="button"
-                  onClick={handleInstallUpdate}
-                  className="h-9 px-3.5 rounded-lg bg-[#2F81F7] text-xs font-medium text-white hover:bg-[#1F6FEB] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Install Update v{remoteVer}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleCheckUpdate}
-                  disabled={updateStatus === 'checking' || updateStatus === 'updating'}
-                  className="h-9 px-3.5 rounded-lg bg-[#181B20] border border-white/[0.09] text-xs font-medium text-[#E5E7EB] hover:bg-[#20242D] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' || updateStatus === 'updating' ? 'animate-spin' : ''}`} />
-                  Check Update
-                </button>
               )}
             </div>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showPin ? 'text' : 'password'}
+                  value={pinDraft}
+                  onChange={(e) => setPinDraft(e.target.value)}
+                  maxLength={8}
+                  className="w-full h-10 pl-3 pr-9 rounded-lg bg-[#0D0F14] border border-white/[0.08] text-sm font-mono tracking-widest text-white focus:outline-none focus:border-[#3B82F6]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-white cursor-pointer"
+                  aria-label="Lihat atau sembunyikan PIN"
+                >
+                  {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <button
+                type="submit"
+                className="h-10 px-4 rounded-lg bg-[#1E2330] hover:bg-[#272D3D] border border-white/[0.1] text-xs font-medium text-[#E5E7EB] shrink-0 cursor-pointer transition-colors"
+              >
+                Simpan PIN
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Kolom Kanan: Pengaturan Gambar + Perangkat Terhubung */}
+        <div className="md:col-span-6 flex flex-col gap-5">
+          {/* Pengaturan Gambar */}
+          <section className="bg-[#13161D] border border-white/[0.08] rounded-2xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold text-[#F3F4F6]">Pengaturan Gambar</h2>
+              <span className="text-xs text-[#9CA3AF]">{currentQualityHint}</span>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <div className="text-xs text-[#9CA3AF] mb-2">Kejernihan Layar</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {QUALITY_OPTIONS.map((q) => {
+                    const active = streamSettings.preset === q.id;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ preset: q.id, scale: q.scale })}
+                        className={`py-2 px-2 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                            : 'bg-[#0D0F14] border-white/[0.08] text-[#CBD5E1] hover:bg-[#191E2A]'
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs text-[#9CA3AF] mb-2">Kehalusan Gerakan</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {FPS_OPTIONS.map((f) => {
+                    const active = streamSettings.fps === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        type="button"
+                        onClick={() => onUpdateSettings({ fps: f.value })}
+                        className={`py-2 px-2 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                            : 'bg-[#0D0F14] border-white/[0.08] text-[#CBD5E1] hover:bg-[#191E2A]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 pt-3.5 border-t border-white/[0.07] flex items-center gap-2 text-xs text-[#9CA3AF]">
+              <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
+              <span>Laptop otomatis tetap menyala (Anti-Sleep) selama aplikasi terbuka.</span>
+            </div>
+          </section>
+
+          {/* Perangkat Terhubung */}
+          <section className="bg-[#13161D] border border-white/[0.08] rounded-2xl p-5 flex-1 flex flex-col">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-semibold text-[#F3F4F6]">Perangkat yang Masuk</h2>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[#1E2330] text-[#CBD5E1]">
+                {devices.length} aktif
+              </span>
+            </div>
+
+            {devices.length === 0 ? (
+              <div className="flex-1 min-h-[140px] bg-[#0D0F14] border border-dashed border-white/[0.08] rounded-xl flex flex-col items-center justify-center text-center px-4 py-6">
+                <Smartphone className="w-6 h-6 text-[#4B5563] mb-2" />
+                <div className="text-xs font-medium text-[#CBD5E1]">Belum ada perangkat terhubung</div>
+                <div className="text-xs text-[#6B7280] mt-1">
+                  HP atau laptop yang masuk akan langsung muncul di sini.
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {devices.map((dev) => (
+                  <div
+                    key={dev.id}
+                    className="bg-[#0D0F14] border border-white/[0.08] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#161A23] flex items-center justify-center text-[#93C5FD] shrink-0">
+                        {/iphone|android|mobile/i.test(dev.device) ? (
+                          <Smartphone className="w-4 h-4" />
+                        ) : (
+                          <Laptop className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#F3F4F6] truncate">{dev.device}</div>
+                        <div className="text-[11px] text-[#9CA3AF] truncate">
+                          {dev.route === 'Cloudflare Tunnel' ? 'Internet' : 'WiFi'} · {dev.ip}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDisconnectDevice(dev.id)}
+                      className="h-8 px-3 rounded-lg bg-[#DC2626]/15 hover:bg-[#DC2626] text-[#F87171] hover:text-white border border-[#DC2626]/30 text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      Putuskan
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       </div>
