@@ -699,6 +699,14 @@ def run_aistudio_desktop():
 
     prevent_sleep()
 
+    # Remove stale tunnel.json before launching cloudflared
+    tunnel_json_path = os.path.join(base_dir, "tunnel.json")
+    if os.path.exists(tunnel_json_path):
+        try:
+            os.remove(tunnel_json_path)
+        except Exception:
+            pass
+
     # Start FastAPI server
     uvicorn_srv = [None]
     def _run_srv():
@@ -739,7 +747,11 @@ def run_aistudio_desktop():
     # Wait for FastAPI to be ready
     for _ in range(30):
         try:
-            r = requests.get(f"http://127.0.0.1:{port}/api/host-info", timeout=1)
+            r = requests.get(
+                f"http://127.0.0.1:{port}/api/host-info",
+                headers={"X-Host-Token": server.HOST_SECRET},
+                timeout=1,
+            )
             if r.status_code == 200:
                 break
         except Exception:
@@ -751,7 +763,7 @@ def run_aistudio_desktop():
         os.makedirs(profile_dir, exist_ok=True)
         ui_proc = subprocess.Popen([
             browser_exe,
-            f"--app=http://127.0.0.1:{port}/?host=1",
+            f"--app=http://127.0.0.1:{port}/?host=1&ht={server.HOST_SECRET}",
             f"--user-data-dir={profile_dir}",
             "--window-size=1280,840",
             "--no-first-run",
@@ -774,9 +786,6 @@ def run_aistudio_desktop():
 
 
 if __name__ == "__main__":
-    log_file = os.path.join(get_app_dir(), "debug_startup.log")
-    with open(log_file, "a", encoding="utf-8") as f:
-        f.write("Starting main...\n")
     try:
         if run_aistudio_desktop() is False:
             root = tk.Tk()
@@ -785,8 +794,6 @@ if __name__ == "__main__":
     except Exception as e:
         import traceback
         err_str = traceback.format_exc()
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write("EXCEPTION: " + err_str + "\n")
         try:
             with open(os.path.join(get_app_dir(), "app_error.log"), "w", encoding="utf-8") as f:
                 f.write(err_str)
