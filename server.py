@@ -9,6 +9,8 @@ if sys.stderr is None:
 import io
 import time
 import json
+import hmac
+import secrets
 import socket
 import asyncio
 import ctypes
@@ -19,7 +21,7 @@ from PIL import Image
 import pyautogui
 from pynput.keyboard import Controller as KeyboardController, Key
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException, Depends
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 
 # --------------------------------------------------------------------------- #
@@ -59,8 +61,21 @@ pyautogui.PAUSE = 0.001
 keyboard_ctrl = KeyboardController()
 ACCESS_PIN = "1234"
 PORT = 8765
+HOST_SECRET = os.environ.get("MONITORING_HOST_TOKEN") or secrets.token_urlsafe(24)
 
 app = FastAPI()
+
+
+def verify_host_request(request: Request):
+    """Ensure administrative endpoints are only callable by the local Host UI."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403, detail="Host access only")
+    if request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for"):
+        raise HTTPException(status_code=403, detail="Tunnel access forbidden for host API")
+    token = request.headers.get("x-host-token", "")
+    if not token or not hmac.compare_digest(token, HOST_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid host token")
 
 def get_local_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -75,9 +90,23 @@ def get_local_ip():
 
 
 # --------------------------------------------------------------------------- #
-# Client tracking
+# Client & Session tracking (with PIN rate-limiting)
 # --------------------------------------------------------------------------- #
 connected_clients: dict = {}
+active_sessions: dict = {}  # session_token -> {"client_id", "ip", "device", "ssid", "route", "sockets": set}
+failed_auth_attempts: dict = {}  # real_ip -> list[float]
+MAX_AUTH_ATTEMPTS = 5
+AUTH_WINDOW_SEC = 60.0
+
+
+def _get_real_ws_ip(websocket: WebSocket) -> str:
+    cf_ip = websocket.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    xff = websocket.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return websocket.client.host if websocket.client else "unknown"
 
 
 # --------------------------------------------------------------------------- #
@@ -92,6 +121,25 @@ class StreamManager:
         self.quality = 55
         self.scale = 0.75
         self.selected_monitor_idx = 1
+        self.mon_cache = {"left": 0, "top": 0, "width": 1920, "height": 1080}
+        self.refresh_monitor_cache()
+
+    def refresh_monitor_cache(self):
+        try:
+            with mss.mss() as sct:
+                idx = self.selected_monitor_idx
+                if idx >= len(sct.monitors):
+                    idx = 1
+                    self.selected_monitor_idx = 1
+                m = sct.monitors[idx]
+                self.mon_cache = {
+                    "left": m["left"],
+                    "top": m["top"],
+                    "width": m["width"],
+                    "height": m["height"],
+                }
+        except Exception:
+            pass
 
     def get_monitors(self):
         with mss.mss() as sct:
@@ -106,6 +154,7 @@ class StreamManager:
     async def start(self):
         self.running = True
         self.sct = mss.mss()
+        self.refresh_monitor_cache()
         while self.running:
             if not self.active_connections:
                 await asyncio.sleep(0.1)
@@ -115,6 +164,7 @@ class StreamManager:
             try:
                 if self.selected_monitor_idx >= len(self.sct.monitors):
                     self.selected_monitor_idx = 1
+                    self.refresh_monitor_cache()
                 monitor = self.sct.monitors[self.selected_monitor_idx]
                 sct_img = self.sct.grab(monitor)
                 img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
@@ -134,7 +184,7 @@ class StreamManager:
                 frame_bytes = buffer.getvalue()
 
                 dead_sockets = set()
-                for ws in self.active_connections:
+                for ws in list(self.active_connections):
                     try:
                         await ws.send_bytes(frame_bytes)
                     except Exception:
@@ -189,23 +239,42 @@ def get_monitors_list():
     return stream_manager.get_monitors()
 
 
-@app.get("/api/clients")
+@app.get("/api/clients", dependencies=[Depends(verify_host_request)])
 def get_clients():
     return [
-        {"ip": info["ip"], "ssid": info.get("ssid", "Unknown"), "device": info.get("device", "Unknown")}
-        for info in connected_clients.values()
+        {"id": cid, "ip": info["ip"], "ssid": info.get("ssid", "Unknown"), "device": info.get("device", "Unknown")}
+        for cid, info in connected_clients.items()
     ]
 
 
-@app.delete("/api/clients/{ip}")
-def delete_client(ip: str):
-    if ip in connected_clients:
-        del connected_clients[ip]
-        return JSONResponse(content={"status": "removed", "ip": ip})
-    return JSONResponse(content={"status": "not_found", "ip": ip}, status_code=404)
+@app.delete("/api/clients/{client_id:path}", dependencies=[Depends(verify_host_request)])
+async def delete_client(client_id: str):
+    removed = False
+    if client_id in connected_clients:
+        del connected_clients[client_id]
+        removed = True
+
+    tokens_to_revoke = [
+        tok for tok, sess in active_sessions.items()
+        if sess.get("client_id") == client_id or sess.get("ip") == client_id
+    ]
+    for tok in tokens_to_revoke:
+        sess = active_sessions.pop(tok, None)
+        if sess:
+            removed = True
+            for ws in list(sess.get("sockets", [])):
+                stream_manager.active_connections.discard(ws)
+                try:
+                    await ws.close(code=4001, reason="Disconnected by host")
+                except Exception:
+                    pass
+
+    if removed:
+        return JSONResponse(content={"status": "removed", "id": client_id})
+    return JSONResponse(content={"status": "not_found", "id": client_id}, status_code=404)
 
 
-@app.post("/api/settings")
+@app.post("/api/settings", dependencies=[Depends(verify_host_request)])
 def update_settings(payload: dict):
     """Update stream quality settings from GUI."""
     if "scale" in payload:
@@ -217,7 +286,7 @@ def update_settings(payload: dict):
     return {"status": "ok", "scale": stream_manager.scale, "fps": stream_manager.fps, "quality": stream_manager.quality}
 
 
-@app.post("/api/pin")
+@app.post("/api/pin", dependencies=[Depends(verify_host_request)])
 def update_pin(payload: dict):
     global ACCESS_PIN
     new_pin = str(payload.get("pin", "")).strip()
@@ -227,7 +296,7 @@ def update_pin(payload: dict):
     return JSONResponse(content={"status": "error", "message": "PIN minimal 4 karakter"}, status_code=400)
 
 
-@app.get("/api/host-info")
+@app.get("/api/host-info", dependencies=[Depends(verify_host_request)])
 def get_host_info():
     base_dir = get_app_dir()
     tunnel = None
@@ -237,7 +306,7 @@ def get_host_info():
     except Exception:
         pass
 
-    ver, build_date = "0.0.30", "-"
+    ver, build_date = "0.0.31", "-"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             parts = f.read().strip().split("|", 1)
@@ -271,23 +340,23 @@ def get_host_info():
         },
         "clients": [
             {
-                "id": info["ip"],
+                "id": cid,
                 "ip": info["ip"],
                 "ssid": info.get("ssid", "Unknown"),
                 "device": info.get("device", "Unknown"),
-                "route": "Cloudflare Tunnel" if str(info["ip"]).startswith("127.") else "WiFi LAN",
+                "route": info.get("route", "WiFi LAN"),
                 "active": True,
             }
-            for info in connected_clients.values()
+            for cid, info in connected_clients.items()
         ],
     }
 
 
-@app.get("/api/check-update")
+@app.get("/api/check-update", dependencies=[Depends(verify_host_request)])
 def api_check_update():
     import requests
     base_dir = get_app_dir()
-    local_ver = "0.0.30"
+    local_ver = "0.0.31"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             local_ver = f.read().strip().split("|")[0].strip()
@@ -304,7 +373,7 @@ def api_check_update():
         return {"hasUpdate": False, "remoteVersion": local_ver, "localVersion": local_ver, "error": str(e)}
 
 
-@app.post("/api/trigger-update")
+@app.post("/api/trigger-update", dependencies=[Depends(verify_host_request)])
 def api_trigger_update():
     import tempfile, subprocess, threading, requests
     url = "https://github.com/aizz-SolDev/monitoring-app/releases/latest/download/Setup_MONITORING_by_aizztea.exe"
@@ -337,7 +406,7 @@ def get_cat_bg():
     return JSONResponse(content={"error": "not found"}, status_code=404)
 
 
-@app.get("/api/endpoints")
+@app.get("/api/endpoints", dependencies=[Depends(verify_host_request)])
 def get_endpoints():
     local = f"http://{get_local_ip()}:{PORT}"
     tunnel = None
@@ -368,9 +437,13 @@ def get_index():
 @app.websocket("/ws/stream")
 async def websocket_stream(websocket: WebSocket):
     await websocket.accept()
-    client_ip = websocket.client.host
-    if client_ip not in connected_clients:
-        connected_clients[client_ip] = {"ip": client_ip, "ssid": "Unknown", "device": "Unknown"}
+    token = websocket.query_params.get("token", "")
+    sess = active_sessions.get(token)
+    if not sess:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    sess["sockets"].add(websocket)
     stream_manager.active_connections.add(websocket)
     try:
         while True:
@@ -378,9 +451,12 @@ async def websocket_stream(websocket: WebSocket):
             if data == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
-        stream_manager.active_connections.discard(websocket)
+        pass
     except Exception:
+        pass
+    finally:
         stream_manager.active_connections.discard(websocket)
+        sess["sockets"].discard(websocket)
 
 
 # --------------------------------------------------------------------------- #
@@ -389,10 +465,11 @@ async def websocket_stream(websocket: WebSocket):
 @app.websocket("/ws/control")
 async def websocket_control(websocket: WebSocket):
     await websocket.accept()
-    client_ip = websocket.client.host
-    if client_ip not in connected_clients:
-        connected_clients[client_ip] = {"ip": client_ip, "ssid": "Unknown", "device": "Unknown"}
-    authenticated = False if ACCESS_PIN else True
+    real_ip = _get_real_ws_ip(websocket)
+    is_tunnel = bool(websocket.headers.get("cf-connecting-ip"))
+    authenticated = False
+    session_token = None
+    client_id = None
 
     try:
         while True:
@@ -401,21 +478,67 @@ async def websocket_control(websocket: WebSocket):
             cmd = data.get("type")
 
             if not authenticated:
-                if cmd == "auth" and data.get("pin") == ACCESS_PIN:
+                now = time.time()
+                attempts = [t for t in failed_auth_attempts.get(real_ip, []) if now - t < AUTH_WINDOW_SEC]
+                failed_auth_attempts[real_ip] = attempts
+                if len(attempts) >= MAX_AUTH_ATTEMPTS:
+                    await websocket.send_text(json.dumps({
+                        "status": "auth_locked",
+                        "message": "Terlalu banyak percobaan PIN. Coba lagi 1 menit."
+                    }))
+                    await websocket.close(code=4003, reason="Too many failed PIN attempts")
+                    return
+
+                pin_attempt = str(data.get("pin", ""))
+                if cmd == "auth" and ACCESS_PIN and hmac.compare_digest(pin_attempt, ACCESS_PIN):
+                    failed_auth_attempts.pop(real_ip, None)
                     authenticated = True
-                    await websocket.send_text(json.dumps({"status": "auth_ok"}))
+                    session_token = secrets.token_urlsafe(24)
+                    client_id = f"{real_ip}#{secrets.token_hex(3)}"
+                    route_label = "Cloudflare Tunnel" if is_tunnel else "WiFi LAN"
+                    connected_clients[client_id] = {
+                        "ip": real_ip,
+                        "ssid": "Unknown",
+                        "device": "Unknown",
+                        "route": route_label,
+                    }
+                    active_sessions[session_token] = {
+                        "client_id": client_id,
+                        "ip": real_ip,
+                        "sockets": {websocket},
+                    }
+                    await websocket.send_text(json.dumps({"status": "auth_ok", "token": session_token}))
                 else:
+                    attempts.append(now)
+                    failed_auth_attempts[real_ip] = attempts
+                    if len(attempts) >= MAX_AUTH_ATTEMPTS:
+                        await websocket.send_text(json.dumps({
+                            "status": "auth_locked",
+                            "message": "Terlalu banyak percobaan PIN. Coba lagi 1 menit."
+                        }))
+                        await websocket.close(code=4003, reason="Too many failed PIN attempts")
+                        return
                     await websocket.send_text(json.dumps({"status": "auth_fail"}))
+                continue
+
+            if session_token not in active_sessions:
+                await websocket.close(code=4001, reason="Session revoked")
+                return
+
+            if cmd == "ping":
+                await websocket.send_text(json.dumps({"type": "pong", "ts": data.get("ts")}))
                 continue
 
             # ----- Info update -----
             if cmd == "set_ssid":
-                connected_clients[client_ip]["ssid"] = data.get("ssid", "Unknown")
+                if client_id in connected_clients:
+                    connected_clients[client_id]["ssid"] = str(data.get("ssid", "Unknown"))[:64]
                 await websocket.send_text(json.dumps({"status": "ssid_updated"}))
                 continue
 
             if cmd == "set_device":
-                connected_clients[client_ip]["device"] = data.get("device", "Unknown")
+                if client_id in connected_clients:
+                    connected_clients[client_id]["device"] = str(data.get("device", "Unknown"))[:80]
                 await websocket.send_text(json.dumps({"status": "device_updated"}))
                 continue
 
@@ -427,7 +550,7 @@ async def websocket_control(websocket: WebSocket):
                     "full": 1.0,
                     "low": 0.35,
                 }
-                key = data.get("preset", "sd").lower()
+                key = str(data.get("preset", "sd")).lower()
                 if key in scale_map:
                     stream_manager.scale = scale_map[key]
                 elif "scale" in data:
@@ -442,21 +565,17 @@ async def websocket_control(websocket: WebSocket):
             if cmd == "select_monitor":
                 idx = int(data.get("index", 1))
                 with mss.mss() as sct:
-                    if idx < len(sct.monitors):
+                    if 0 <= idx < len(sct.monitors):
                         stream_manager.selected_monitor_idx = idx
+                        stream_manager.refresh_monitor_cache()
                         await websocket.send_text(json.dumps({"status": "monitor_changed", "index": idx}))
                 continue
 
-            # ----- Mouse / keyboard -----
-            with mss.mss() as sct:
-                cur_mon_idx = stream_manager.selected_monitor_idx
-                if cur_mon_idx >= len(sct.monitors):
-                    cur_mon_idx = 1
-                mon = sct.monitors[cur_mon_idx]
-                mon_left = mon["left"]
-                mon_top = mon["top"]
-                mon_w = mon["width"]
-                mon_h = mon["height"]
+            # ----- Mouse / keyboard (cached monitor bounds) -----
+            mon_left = stream_manager.mon_cache["left"]
+            mon_top = stream_manager.mon_cache["top"]
+            mon_w = stream_manager.mon_cache["width"]
+            mon_h = stream_manager.mon_cache["height"]
 
             if cmd == "mouse_move":
                 norm_x = max(0.0, min(1.0, float(data.get("x", 0))))
@@ -469,27 +588,32 @@ async def websocket_control(websocket: WebSocket):
                     pyautogui.moveTo(px, py)
 
             elif cmd == "mouse_click":
-                button = data.get("button", "left")
-                pyautogui.click(button=button)
+                button = str(data.get("button", "left"))
+                if button in ("left", "right", "middle"):
+                    pyautogui.click(button=button)
 
             elif cmd == "mouse_down":
-                button = data.get("button", "left")
-                pyautogui.mouseDown(button=button)
+                button = str(data.get("button", "left"))
+                if button in ("left", "right", "middle"):
+                    pyautogui.mouseDown(button=button)
 
             elif cmd == "mouse_up":
-                button = data.get("button", "left")
-                pyautogui.mouseUp(button=button)
+                button = str(data.get("button", "left"))
+                if button in ("left", "right", "middle"):
+                    pyautogui.mouseUp(button=button)
 
             elif cmd == "mouse_scroll":
-                delta = data.get("delta", 0)
-                pyautogui.scroll(int(delta))
+                delta = max(-1200, min(1200, int(data.get("delta", 0))))
+                pyautogui.scroll(delta)
 
             elif cmd == "key_press":
-                handle_key(data.get("key", ""))
+                handle_key(str(data.get("key", ""))[:32])
 
             elif cmd == "key_combo":
-                mods = data.get("mods", [])
-                key  = data.get("key", "")
+                raw_mods = data.get("mods", [])
+                allowed_mods = {"ctrl", "alt", "shift", "win"}
+                mods = [str(m).lower() for m in raw_mods if str(m).lower() in allowed_mods][:4]
+                key = str(data.get("key", ""))[:20]
                 if mods and key:
                     try:
                         pyautogui.hotkey(*mods, key)
@@ -497,7 +621,7 @@ async def websocket_control(websocket: WebSocket):
                         pass
 
             elif cmd == "type_text":
-                text = data.get("text", "")
+                text = str(data.get("text", ""))[:2000]
                 if text:
                     try:
                         keyboard_ctrl.type(text)
@@ -508,6 +632,19 @@ async def websocket_control(websocket: WebSocket):
         pass
     except Exception:
         pass
+    finally:
+        if client_id:
+            connected_clients.pop(client_id, None)
+        if session_token:
+            sess = active_sessions.pop(session_token, None)
+            if sess:
+                for ws in list(sess.get("sockets", [])):
+                    if ws is not websocket:
+                        stream_manager.active_connections.discard(ws)
+                        try:
+                            await ws.close(code=4001, reason="Control session closed")
+                        except Exception:
+                            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -516,6 +653,13 @@ async def websocket_control(websocket: WebSocket):
 @app.websocket("/ws/audio")
 async def websocket_audio(websocket: WebSocket):
     await websocket.accept()
+    token = websocket.query_params.get("token", "")
+    sess = active_sessions.get(token)
+    if not sess:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    sess["sockets"].add(websocket)
     loop = asyncio.get_event_loop()
 
     try:
@@ -568,6 +712,8 @@ async def websocket_audio(websocket: WebSocket):
             await websocket.send_text(json.dumps({"type": "audio_error", "message": str(e)}))
         except Exception:
             pass
+    finally:
+        sess["sockets"].discard(websocket)
 
 
 # --------------------------------------------------------------------------- #
