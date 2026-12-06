@@ -306,7 +306,7 @@ def get_host_info():
     except Exception:
         pass
 
-    ver, build_date = "0.0.32", "-"
+    ver, build_date = "0.0.33", "-"
     try:
         with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
             parts = f.read().strip().split("|", 1)
