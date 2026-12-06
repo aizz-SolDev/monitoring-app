@@ -668,20 +668,120 @@ class MonitoringAppGUI:
         sys.exit(0)
 
 
+def find_app_browser():
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def run_aistudio_desktop():
+    import time
+    port = 8765
+    base_dir = get_app_dir()
+
+    # Clean port 8765
+    try:
+        cmd = (
+            f'powershell -Command "Get-NetTCPConnection -LocalPort {port} '
+            f'-ErrorAction SilentlyContinue | ForEach-Object '
+            f'{{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}"'
+        )
+        subprocess.run(cmd, shell=True, capture_output=True)
+    except Exception:
+        pass
+
+    prevent_sleep()
+
+    # Start FastAPI server
+    uvicorn_srv = [None]
+    def _run_srv():
+        try:
+            config = uvicorn.Config(server.app, host="0.0.0.0", port=port, log_config=None)
+            uvicorn_srv[0] = uvicorn.Server(config)
+            uvicorn_srv[0].run()
+        except Exception:
+            pass
+    threading.Thread(target=_run_srv, daemon=True).start()
+
+    # Start Cloudflare Tunnel
+    tunnel_proc = [None]
+    def _run_tunnel():
+        try:
+            cf_bin = os.path.join(base_dir, "cloudflared.exe")
+            if not os.path.exists(cf_bin):
+                cf_bin = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"
+            tunnel_proc[0] = subprocess.Popen(
+                [cf_bin, "tunnel", "--url", f"http://localhost:{port}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            )
+            for line in iter(tunnel_proc[0].stdout.readline, ''):
+                if "trycloudflare.com" in line:
+                    for part in line.split():
+                        if "trycloudflare.com" in part and part.startswith("https://"):
+                            with open(os.path.join(base_dir, "tunnel.json"), "w", encoding="utf-8") as f:
+                                json.dump({"url": part.strip()}, f)
+                            break
+                    break
+        except Exception:
+            pass
+    threading.Thread(target=_run_tunnel, daemon=True).start()
+
+    # Wait for FastAPI to be ready
+    for _ in range(30):
+        try:
+            r = requests.get(f"http://127.0.0.1:{port}/api/host-info", timeout=1)
+            if r.status_code == 200:
+                break
+        except Exception:
+            time.sleep(0.25)
+
+    browser_exe = find_app_browser()
+    if browser_exe:
+        profile_dir = os.path.join(os.environ.get("LOCALAPPDATA", base_dir), "MONITORING_by_aizztea", "app_profile")
+        os.makedirs(profile_dir, exist_ok=True)
+        ui_proc = subprocess.Popen([
+            browser_exe,
+            f"--app=http://127.0.0.1:{port}/?host=1",
+            f"--user-data-dir={profile_dir}",
+            "--window-size=1280,840",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ])
+        ui_proc.wait()
+        allow_sleep()
+        if tunnel_proc[0]:
+            try:
+                tunnel_proc[0].terminate()
+            except Exception:
+                pass
+        if uvicorn_srv[0]:
+            try:
+                uvicorn_srv[0].should_exit = True
+            except Exception:
+                pass
+        sys.exit(0)
+    return False
+
+
 if __name__ == "__main__":
     log_file = os.path.join(get_app_dir(), "debug_startup.log")
     with open(log_file, "a", encoding="utf-8") as f:
         f.write("Starting main...\n")
     try:
-        root = tk.Tk()
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write("Tk created, creating MonitoringAppGUI...\n")
-        app = MonitoringAppGUI(root)
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write("Entering mainloop...\n")
-        root.mainloop()
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write("Exited mainloop normally.\n")
+        if run_aistudio_desktop() is False:
+            root = tk.Tk()
+            app = MonitoringAppGUI(root)
+            root.mainloop()
     except Exception as e:
         import traceback
         err_str = traceback.format_exc()
