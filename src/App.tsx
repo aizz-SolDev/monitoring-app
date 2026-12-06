@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { AppView, ConnectedDevice, ConnectionMode, ConnectionState, HostConfig, StreamSettings } from './types';
 import { RemoteDeskView } from './components/RemoteDeskView';
 import { HostConsoleView } from './components/HostConsoleView';
-import { SourceExportView } from './components/SourceExportView';
 
 const CAT_AVATAR_URL = '/bg_next.jpg';
 
@@ -20,12 +19,12 @@ if (HOST_TOKEN) {
 }
 
 const INITIAL_HOST_CONFIG: HostConfig = {
-  hostName: 'MirroringASD-Host',
+  hostName: 'MONITORING',
   localIp: window.location.hostname || '127.0.0.1',
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '1234',
-  version: '0.0.31',
+  version: '0.0.32',
   buildDate: '06 Dec 2026',
   activeLinkType: 'tunnel',
 };
@@ -33,30 +32,22 @@ const INITIAL_HOST_CONFIG: HostConfig = {
 const INITIAL_STREAM_SETTINGS: StreamSettings = {
   preset: 'sd',
   scale: 0.75,
-  fps: 30,
-  quality: 62,
+  fps: 25,
+  quality: 55,
   dirtyFrameSkip: true,
   dpiAware: true,
   antiSleep: true,
   audioEnabled: false,
 };
 
-const INITIAL_DEVICES: ConnectedDevice[] = [];
-
-const SAMPLE_TEST_DEVICES = [
-  { device: 'Windows Laptop · Chrome', route: 'WiFi LAN' as const, ssid: 'Office-5GHz', ip: '192.168.0.128', latencyMs: 9 },
-  { device: 'Android · Chrome', route: 'Cloudflare Tunnel' as const, ssid: 'Seluler 5G', ip: '182.1.74.19', latencyMs: 28 },
-  { device: 'iPhone · Safari', route: 'WiFi LAN' as const, ssid: 'WiFi-Lokal', ip: '192.168.0.141', latencyMs: 12 },
-];
-
 export default function App() {
   const isHost = IS_LOCAL_HOST;
   const [activeView, setActiveView] = useState<AppView>(isHost ? 'host' : 'remote');
   const [hostConfig, setHostConfig] = useState<HostConfig>(INITIAL_HOST_CONFIG);
   const [streamSettings, setStreamSettings] = useState<StreamSettings>(INITIAL_STREAM_SETTINGS);
-  const [devices, setDevices] = useState<ConnectedDevice[]>(INITIAL_DEVICES);
+  const [devices, setDevices] = useState<ConnectedDevice[]>([]);
 
-  // Remote session state (always live when served from FastAPI)
+  // Remote session state (live mode)
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('live');
   const [connectionState, setConnectionState] = useState<ConnectionState>('locked');
   const [liveHostUrl, setLiveHostUrl] = useState<string>(window.location.origin);
@@ -96,11 +87,11 @@ export default function App() {
           setDevices(
             data.clients.map((c: any) => ({
               id: c.id || c.ip,
-              device: c.device || 'Unknown Device',
+              device: c.device || 'Perangkat Lain',
               ip: c.ip,
               route: c.route || 'WiFi LAN',
               ssid: c.ssid || 'WiFi',
-              connectedAt: 'Live',
+              connectedAt: 'Aktif',
               latencyMs: 12,
               active: true,
             }))
@@ -153,48 +144,31 @@ export default function App() {
     }
   };
 
-  const handleSimulateJoin = () => {
-    const sample = SAMPLE_TEST_DEVICES[devices.length % SAMPLE_TEST_DEVICES.length];
-    const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    setDevices((prev) => [
-      {
-        id: `dev-${Date.now()}`,
-        device: sample.device,
-        ip: sample.ip,
-        route: sample.route,
-        ssid: sample.ssid,
-        connectedAt: hhmm,
-        latencyMs: sample.latencyMs,
-        active: true,
-      },
-      ...prev,
-    ]);
-  };
-
-  const handlePrimaryTopAction = () => {
-    if (activeView === 'remote') {
-      if (connectionState === 'connected') {
-        setConnectionState('locked');
-      } else {
-        setConnectionState('connected');
-      }
-    } else {
-      setActiveView('remote');
-    }
-  };
+  // Jika dibuka dari HP atau laptop lain, langsung tampilkan Remote Desk penuh layar
+  if (!isHost) {
+    return (
+      <div className="min-h-dvh bg-[#0B0C0E] text-[#F3F4F6] flex flex-col">
+        <RemoteDeskView
+          hostConfig={hostConfig}
+          streamSettings={streamSettings}
+          onUpdateSettings={handleUpdateSettings}
+          connectionMode={connectionMode}
+          setConnectionMode={setConnectionMode}
+          connectionState={connectionState}
+          setConnectionState={setConnectionState}
+          liveHostUrl={liveHostUrl}
+          setLiveHostUrl={setLiveHostUrl}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-dvh bg-[#0B0C0E] text-[#F3F4F6] flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="h-14 sticky top-0 z-40 bg-[#0B0C0E]/92 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => setActiveView('host')}
-          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F81F7] rounded-lg"
-        >
-          <span className="w-6 h-6 rounded-md overflow-hidden border border-white/[0.12] bg-[#181B20] inline-flex items-center justify-center shrink-0">
+    <div className="min-h-dvh bg-[#0D0F14] text-[#F3F4F6] flex flex-col">
+      {/* Clean Minimal Utility Top Bar */}
+      <header className="h-14 sticky top-0 z-40 bg-[#0D0F14]/95 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-7 h-7 rounded-lg overflow-hidden border border-white/[0.12] bg-[#161A23] inline-flex items-center justify-center shrink-0">
             {!avatarErr ? (
               <img
                 src={CAT_AVATAR_URL}
@@ -207,60 +181,30 @@ export default function App() {
               <span className="text-[10px] font-bold text-[#9CA3AF]">AZ</span>
             )}
           </span>
-          <span className="font-display text-[15px] font-semibold tracking-tight text-[#F3F4F6]">
-            MirroringASD
-          </span>
-        </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="text-sm font-semibold text-[#F3F4F6] truncate">
+              MONITORING by aizztea
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#22C55E]/15 text-[#4ADE80] shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
+              Aktif
+            </span>
+          </div>
+        </div>
 
-        {/* Zone 2: Clean Single-Line Typography Navigation Links */}
-        <nav className="flex items-center gap-4 sm:gap-7 h-full overflow-x-auto no-scrollbar">
-          {(
-            (isHost
-              ? [
-                  { id: 'host', label: 'Host Console' },
-                  { id: 'remote', label: 'Remote Desk' },
-                  { id: 'export', label: 'Source & Export' },
-                ]
-              : [{ id: 'remote', label: 'Remote Desk' }]) as { id: AppView; label: string }[]
-          ).map((tab) => {
-            const active = activeView === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveView(tab.id)}
-                className={`relative h-full inline-flex items-center text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active ? 'text-[#F3F4F6]' : 'text-[#8B949E] hover:text-[#E5E7EB]'
-                }`}
-              >
-                {tab.label}
-                {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F81F7]" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0 hidden sm:block">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handlePrimaryTopAction}
-            className="h-9 px-4 rounded-lg bg-[#181B20] hover:bg-[#222731] border border-white/[0.1] text-xs font-medium text-[#F3F4F6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setActiveView(activeView === 'host' ? 'remote' : 'host')}
+            className="h-8 px-3 rounded-lg bg-[#161A23] hover:bg-[#1E2330] border border-white/[0.1] text-xs font-medium text-[#E5E7EB] cursor-pointer transition-colors"
           >
-            {activeView === 'remote'
-              ? connectionState === 'connected'
-                ? 'Lock Session'
-                : 'Quick Unlock'
-              : 'Launch Desk'}
+            {activeView === 'host' ? 'Lihat Tampilan Remote' : 'Kembali ke Pengaturan'}
           </button>
         </div>
       </header>
 
-      {/* Main Content Area */}
       <div className="flex-1">
-        {activeView === 'host' && isHost && (
+        {activeView === 'host' ? (
           <HostConsoleView
             hostConfig={hostConfig}
             hostToken={HOST_TOKEN}
@@ -269,13 +213,8 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             devices={devices}
             onDisconnectDevice={handleDisconnectDevice}
-            onSimulateJoin={handleSimulateJoin}
-            onOpenRemote={() => setActiveView('remote')}
-            onOpenExport={() => setActiveView('export')}
           />
-        )}
-
-        {activeView === 'remote' && (
+        ) : (
           <RemoteDeskView
             hostConfig={hostConfig}
             streamSettings={streamSettings}
@@ -288,8 +227,6 @@ export default function App() {
             setLiveHostUrl={setLiveHostUrl}
           />
         )}
-
-        {activeView === 'export' && <SourceExportView />}
       </div>
     </div>
   );
