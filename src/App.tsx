@@ -6,13 +6,18 @@ import { SourceExportView } from './components/SourceExportView';
 
 const CAT_AVATAR_URL = '/bg_next.jpg';
 
-const isLocalHostOrigin = () => {
+const urlParams = new URLSearchParams(window.location.search);
+const HOST_TOKEN = urlParams.get('ht') || '';
+const IS_LOCAL_HOST = (() => {
   const h = window.location.hostname;
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('remote') === '1') return false;
-  if (params.get('host') === '1') return true;
-  return h === '127.0.0.1' || h === 'localhost';
-};
+  if (urlParams.get('remote') === '1') return false;
+  if (urlParams.get('host') === '1' && HOST_TOKEN) return true;
+  return (h === '127.0.0.1' || h === 'localhost') && Boolean(HOST_TOKEN);
+})();
+
+if (HOST_TOKEN) {
+  window.history.replaceState({}, '', IS_LOCAL_HOST ? '/?host=1' : '/');
+}
 
 const INITIAL_HOST_CONFIG: HostConfig = {
   hostName: 'MirroringASD-Host',
@@ -20,7 +25,7 @@ const INITIAL_HOST_CONFIG: HostConfig = {
   port: Number(window.location.port) || 8765,
   tunnelUrl: '',
   pin: '1234',
-  version: '0.0.30',
+  version: '0.0.31',
   buildDate: '06 Dec 2026',
   activeLinkType: 'tunnel',
 };
@@ -45,7 +50,7 @@ const SAMPLE_TEST_DEVICES = [
 ];
 
 export default function App() {
-  const isHost = isLocalHostOrigin();
+  const isHost = IS_LOCAL_HOST;
   const [activeView, setActiveView] = useState<AppView>(isHost ? 'host' : 'remote');
   const [hostConfig, setHostConfig] = useState<HostConfig>(INITIAL_HOST_CONFIG);
   const [streamSettings, setStreamSettings] = useState<StreamSettings>(INITIAL_STREAM_SETTINGS);
@@ -58,10 +63,13 @@ export default function App() {
   const [avatarErr, setAvatarErr] = useState<boolean>(false);
 
   useEffect(() => {
+    if (!isHost || !HOST_TOKEN) return;
     let active = true;
     const syncHostInfo = async () => {
       try {
-        const res = await fetch('/api/host-info');
+        const res = await fetch('/api/host-info', {
+          headers: { 'X-Host-Token': HOST_TOKEN },
+        });
         if (!res.ok || !active) return;
         const data = await res.json();
         setHostConfig((prev) => ({
@@ -87,7 +95,7 @@ export default function App() {
         if (Array.isArray(data.clients)) {
           setDevices(
             data.clients.map((c: any) => ({
-              id: c.ip,
+              id: c.id || c.ip,
               device: c.device || 'Unknown Device',
               ip: c.ip,
               route: c.route || 'WiFi LAN',
@@ -108,14 +116,14 @@ export default function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [isHost]);
 
   const handleUpdateHostConfig = (partial: Partial<HostConfig>) => {
     setHostConfig((prev) => ({ ...prev, ...partial }));
-    if (partial.pin) {
+    if (partial.pin && HOST_TOKEN) {
       fetch('/api/pin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Host-Token': HOST_TOKEN },
         body: JSON.stringify({ pin: partial.pin }),
       }).catch(() => {});
     }
@@ -124,18 +132,25 @@ export default function App() {
   const handleUpdateSettings = (partial: Partial<StreamSettings>) => {
     setStreamSettings((prev) => {
       const next = { ...prev, ...partial };
-      fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scale: next.scale, fps: next.fps, quality: next.quality }),
-      }).catch(() => {});
+      if (HOST_TOKEN) {
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Host-Token': HOST_TOKEN },
+          body: JSON.stringify({ scale: next.scale, fps: next.fps, quality: next.quality }),
+        }).catch(() => {});
+      }
       return next;
     });
   };
 
   const handleDisconnectDevice = (id: string) => {
     setDevices((prev) => prev.filter((d) => d.id !== id));
-    fetch(`/api/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    if (HOST_TOKEN) {
+      fetch(`/api/clients/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'X-Host-Token': HOST_TOKEN },
+      }).catch(() => {});
+    }
   };
 
   const handleSimulateJoin = () => {
@@ -200,11 +215,13 @@ export default function App() {
         {/* Zone 2: Clean Single-Line Typography Navigation Links */}
         <nav className="flex items-center gap-4 sm:gap-7 h-full overflow-x-auto no-scrollbar">
           {(
-            [
-              { id: 'host', label: 'Host Console' },
-              { id: 'remote', label: 'Remote Desk' },
-              { id: 'export', label: 'Source & Export' },
-            ] as { id: AppView; label: string }[]
+            (isHost
+              ? [
+                  { id: 'host', label: 'Host Console' },
+                  { id: 'remote', label: 'Remote Desk' },
+                  { id: 'export', label: 'Source & Export' },
+                ]
+              : [{ id: 'remote', label: 'Remote Desk' }]) as { id: AppView; label: string }[]
           ).map((tab) => {
             const active = activeView === tab.id;
             return (
@@ -243,9 +260,10 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1">
-        {activeView === 'host' && (
+        {activeView === 'host' && isHost && (
           <HostConsoleView
             hostConfig={hostConfig}
+            hostToken={HOST_TOKEN}
             onUpdateHostConfig={handleUpdateHostConfig}
             streamSettings={streamSettings}
             onUpdateSettings={handleUpdateSettings}
