@@ -20,7 +20,7 @@ import pyautogui
 from pynput.keyboard import Controller as KeyboardController, Key
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 
 # --------------------------------------------------------------------------- #
 # Helper direktori aplikasi (kompatibel script biasa dan PyInstaller .exe)
@@ -211,10 +211,130 @@ def update_settings(payload: dict):
     if "scale" in payload:
         stream_manager.scale = max(0.25, min(1.0, float(payload["scale"])))
     if "fps" in payload:
-        stream_manager.fps = int(payload["fps"])
+        stream_manager.fps = max(5, min(60, int(payload["fps"])))
     if "quality" in payload:
-        stream_manager.quality = int(payload["quality"])
+        stream_manager.quality = max(20, min(95, int(payload["quality"])))
     return {"status": "ok", "scale": stream_manager.scale, "fps": stream_manager.fps, "quality": stream_manager.quality}
+
+
+@app.post("/api/pin")
+def update_pin(payload: dict):
+    global ACCESS_PIN
+    new_pin = str(payload.get("pin", "")).strip()
+    if len(new_pin) >= 4:
+        ACCESS_PIN = new_pin
+        return {"status": "ok", "pin": ACCESS_PIN}
+    return JSONResponse(content={"status": "error", "message": "PIN minimal 4 karakter"}, status_code=400)
+
+
+@app.get("/api/host-info")
+def get_host_info():
+    base_dir = get_app_dir()
+    tunnel = None
+    try:
+        with open(os.path.join(base_dir, "tunnel.json"), "r", encoding="utf-8") as f:
+            tunnel = json.load(f).get("url")
+    except Exception:
+        pass
+
+    ver, build_date = "0.0.30", "-"
+    try:
+        with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
+            parts = f.read().strip().split("|", 1)
+            ver = parts[0].strip() or ver
+            if len(parts) > 1:
+                build_date = parts[1].strip()
+    except Exception:
+        pass
+
+    preset = "sd"
+    if stream_manager.scale <= 0.4:
+        preset = "low"
+    elif stream_manager.scale <= 0.6:
+        preset = "hd"
+    elif stream_manager.scale >= 0.95:
+        preset = "full"
+
+    return {
+        "hostName": socket.gethostname(),
+        "localIp": get_local_ip(),
+        "port": PORT,
+        "tunnelUrl": tunnel or "",
+        "pin": ACCESS_PIN,
+        "version": ver,
+        "buildDate": build_date,
+        "settings": {
+            "preset": preset,
+            "scale": stream_manager.scale,
+            "fps": stream_manager.fps,
+            "quality": stream_manager.quality,
+        },
+        "clients": [
+            {
+                "id": info["ip"],
+                "ip": info["ip"],
+                "ssid": info.get("ssid", "Unknown"),
+                "device": info.get("device", "Unknown"),
+                "route": "Cloudflare Tunnel" if str(info["ip"]).startswith("127.") else "WiFi LAN",
+                "active": True,
+            }
+            for info in connected_clients.values()
+        ],
+    }
+
+
+@app.get("/api/check-update")
+def api_check_update():
+    import requests
+    base_dir = get_app_dir()
+    local_ver = "0.0.30"
+    try:
+        with open(os.path.join(base_dir, "VERSION.txt"), "r", encoding="utf-8") as f:
+            local_ver = f.read().strip().split("|")[0].strip()
+    except Exception:
+        pass
+    try:
+        r = requests.get("https://raw.githubusercontent.com/aizz-SolDev/monitoring-app/main/VERSION.txt", timeout=5)
+        r.raise_for_status()
+        remote_ver = r.text.strip().split("|")[0].strip()
+        remote_t = tuple(map(int, remote_ver.split(".")))
+        local_t = tuple(map(int, local_ver.split(".")))
+        return {"hasUpdate": remote_t > local_t, "remoteVersion": remote_ver, "localVersion": local_ver}
+    except Exception as e:
+        return {"hasUpdate": False, "remoteVersion": local_ver, "localVersion": local_ver, "error": str(e)}
+
+
+@app.post("/api/trigger-update")
+def api_trigger_update():
+    import tempfile, subprocess, threading, requests
+    url = "https://github.com/aizz-SolDev/monitoring-app/releases/latest/download/Setup_MONITORING_by_aizztea.exe"
+    def _do():
+        try:
+            tmp_exe = os.path.join(tempfile.gettempdir(), "Setup_MONITORING_by_aizztea.exe")
+            with requests.get(url, stream=True, timeout=60) as resp:
+                resp.raise_for_status()
+                with open(tmp_exe, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if chunk:
+                            f.write(chunk)
+            subprocess.Popen([tmp_exe, "--auto-update", get_app_dir()])
+            time.sleep(0.5)
+            os._exit(0)
+        except Exception:
+            pass
+    threading.Thread(target=_do, daemon=True).start()
+    return {"status": "updating"}
+
+
+@app.get("/bg_next.jpg")
+def get_cat_bg():
+    base_dir = get_app_dir()
+    p = os.path.join(base_dir, "bg_next.jpg")
+    if not os.path.exists(p):
+        p = os.path.join(getattr(sys, '_MEIPASS', base_dir), "bg_next.jpg")
+    if os.path.exists(p):
+        return FileResponse(p, media_type="image/jpeg")
+    return JSONResponse(content={"error": "not found"}, status_code=404)
 
 
 @app.get("/api/endpoints")
