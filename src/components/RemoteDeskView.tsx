@@ -53,7 +53,7 @@ interface ClickRipple {
   ts: number;
 }
 
-const CAT_AVATAR_URL = '/assets/aistudio/bg_next_bd7f446c.jpg';
+const CAT_AVATAR_URL = '/bg_next.jpg';
 
 export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
   hostConfig,
@@ -356,6 +356,17 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
     },
     [cleanupSockets, setConnectionState]
   );
+
+  useEffect(() => {
+    if (connectionMode === 'live' && connectionState === 'locked') {
+      const saved = localStorage.getItem('remote_pin');
+      if (saved) {
+        setPinInput(saved);
+        connectLiveHost(liveHostUrl || window.location.origin, saved);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Live ping loop
   useEffect(() => {
@@ -890,7 +901,8 @@ export const RemoteDeskView: React.FC<RemoteDeskViewProps> = ({
       setAuthError('');
       setConnectionState('connected');
     } else {
-      connectLiveHost(liveHostUrl, pinInput.trim());
+      localStorage.setItem('remote_pin', pinInput.trim());
+      connectLiveHost(liveHostUrl || window.location.origin, pinInput.trim());
     }
   };
 
